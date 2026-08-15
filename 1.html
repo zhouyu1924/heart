@@ -1,0 +1,319 @@
+<!DOCTYPE HTML>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>李峋同款爱心代码 · 优化版</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(ellipse at center, #1a0a14 0%, #000 70%);
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+    /* 提示文案，淡入淡出 */
+    .hint {
+      position: fixed;
+      left: 50%;
+      bottom: 8%;
+      transform: translateX(-50%);
+      color: rgba(234, 128, 176, 0.6);
+      font: 14px/1.6 "Microsoft YaHei", sans-serif;
+      letter-spacing: 1px;
+      pointer-events: none;
+      animation: blink 2.4s ease-in-out infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 0.25; }
+      50%      { opacity: 0.9; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="pinkboard"></canvas>
+  <div class="hint">点击或触摸屏幕 · 让爱心为你跳动</div>
+  <script>
+  /* ============================================================
+   * 配置参数：集中管理，便于调节效果
+   * ========================================================== */
+  var settings = {
+    particles: {
+      length: 500,     // 粒子池容量（越大粒子越密）
+      duration: 2,     // 单粒子生命周期（秒）
+      velocity: 100,    // 初始速度
+      effect: -0.75,    // 阻尼系数（负值让粒子向心收缩）
+      size: 30,        // 粒子贴图尺寸（px）
+    },
+    heart: {
+      scale: 200,      // 心形投放比例（与画布相关）
+      pulseSpeed: 2.4, // 心跳频率（次/秒）
+      pulseRange: 0.12,// 心跳幅度（0~1，越大跳动越明显）
+    },
+    color: {
+      base: '#ea80b0', // 基础粉色
+      glow: '#ff5a9e', // 高光亮粉
+    },
+  };
+
+  /* ============================================================
+   * requestAnimationFrame 兼容垫片（兼容老浏览器）
+   * ========================================================== */
+  (function () {
+    var last = 0, vendors = ['ms', 'moz', 'webkit', 'o'];
+    for (var i = 0; i < vendors.length && !window.requestAnimationFrame; i++) {
+      window.requestAnimationFrame = window[vendors[i] + 'RequestAnimationFrame'];
+      window.cancelAnimationFrame = window[vendors[i] + 'CancelAnimationFrame']
+        || window[vendors[i] + 'CancelRequestAnimationFrame'];
+    }
+    if (!window.requestAnimationFrame) {
+      window.requestAnimationFrame = function (cb) {
+        var now = Date.now(), wait = Math.max(0, 16 - (now - last));
+        var id = setTimeout(function () { cb(now + wait); }, wait);
+        last = now + wait;
+        return id;
+      };
+      window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+    }
+  }());
+
+  /* ============================================================
+   * Point：三维点（用于粒子位置 / 速度 / 加速度）
+   * ========================================================== */
+  function Point(x, y, z) {
+    this.x = x || 0;
+    this.y = y || 0;
+    this.z = z || 0;
+  }
+  Point.prototype.clone = function () {
+    return new Point(this.x, this.y, this.z);
+  };
+  // 绕 Y 轴旋转（实现简单 3D 感）
+  Point.prototype.rotateY = function (angle) {
+    var c = Math.cos(angle), s = Math.sin(angle);
+    return new Point(this.x * c - this.z * s, this.y, this.x * s + this.z * c);
+  };
+  // 将“世界坐标”映射到“屏幕坐标”
+  Point.prototype.project = function (w, h, scale) {
+    return new Point(this.x * scale + w / 2, -this.y * scale + h / 2);
+  };
+
+  /* ============================================================
+   * Particle：单个粒子
+   * ========================================================== */
+  function Particle() {
+    this.position = new Point();
+    this.velocity = new Point();
+    this.acceleration = new Point();
+    this.age = 0;
+    this.hue = 330; // 色相，用于颜色渐变
+  }
+  Particle.prototype.initialize = function (x, y, z, hue) {
+    this.position.x = x; this.position.y = y; this.position.z = z;
+    this.age = 0;
+    this.hue = hue != null ? hue : 330;
+    var theta = Math.random() * Math.PI * 2;
+    var speed = settings.particles.velocity + Math.random() * 20;
+    this.velocity.x = speed * Math.sin(theta);
+    this.velocity.y = speed * Math.cos(theta);
+    this.velocity.z = speed * Math.sin(theta);
+    this.acceleration.x = this.velocity.x * settings.particles.effect;
+    this.acceleration.y = this.velocity.y * settings.particles.effect;
+    this.acceleration.z = this.velocity.z * settings.particles.effect;
+  };
+  Particle.prototype.update = function (dt) {
+    this.position.x += this.velocity.x * dt;
+    this.position.y += this.velocity.y * dt;
+    this.position.z += this.velocity.z * dt;
+    this.velocity.x += this.acceleration.x * dt;
+    this.velocity.y += this.acceleration.y * dt;
+    this.velocity.z += this.acceleration.z * dt;
+    this.age += dt;
+  };
+  Particle.prototype.draw = function (ctx, image) {
+    // easeOutCubic：让粒子先快后慢地变小
+    function ease(t) { return (--t) * t * t + 1; }
+    var size = image.width * ease(this.age / settings.particles.duration);
+    if (size <= 0.1) return; // 过小不绘制，节省性能
+    ctx.globalAlpha = 1 - this.age / settings.particles.duration;
+    ctx.drawImage(image, this.position.x - size / 2, this.position.y - size / 2, size, size);
+  };
+
+  /* ============================================================
+   * ParticlePool：对象池，复用粒子，避免频繁 GC
+   * ========================================================== */
+  function ParticlePool(length) {
+    var particles = new Array(length),
+        firstActive = 0,
+        firstFree = 0,
+        duration = settings.particles.duration;
+    for (var i = 0; i < length; i++) particles[i] = new Particle();
+
+    this.add = function (x, y, z, hue) {
+      particles[firstFree].initialize(x, y, z, hue);
+      firstFree = (firstFree + 1) % length;
+      if (firstFree === firstActive) firstActive = (firstActive + 1) % length;
+    };
+    this.update = function (dt) {
+      var i, n = particles.length;
+      if (firstActive < firstFree) {
+        for (i = firstActive; i < firstFree; i++) particles[i].update(dt);
+      } else {
+        for (i = firstActive; i < n; i++) particles[i].update(dt);
+        for (i = 0; i < firstFree; i++) particles[i].update(dt);
+      }
+      // 回收过期粒子
+      while (particles[firstActive].age >= duration && firstActive !== firstFree) {
+        firstActive = (firstActive + 1) % length;
+      }
+    };
+    this.draw = function (ctx, image) {
+      var i, n = particles.length;
+      if (firstActive < firstFree) {
+        for (i = firstActive; i < firstFree; i++) particles[i].draw(ctx, image);
+      } else {
+        for (i = firstActive; i < n; i++) particles[i].draw(ctx, image);
+        for (i = 0; i < firstFree; i++) particles[i].draw(ctx, image);
+      }
+    };
+  }
+
+  /* ============================================================
+   * 心形曲线（经典的参数方程）
+   *   x = 16 sin³t
+   *   y = 13 cost - 5cos2t - 2cos3t - cos4t
+   * ========================================================== */
+  function pointOnHeart(t) {
+    return new Point(
+      160 * Math.pow(Math.sin(t), 3),
+      130 * Math.cos(t) - 50 * Math.cos(2 * t) - 20 * Math.cos(3 * t) - 10 * Math.cos(4 * t) + 25
+    );
+  }
+
+  /* ============================================================
+   * 主程序：初始化画布、粒子贴图、渲染循环
+   * ========================================================== */
+  (function (canvas) {
+    var ctx = canvas.getContext('2d'),
+        pool = new ParticlePool(settings.particles.length),
+        particleRate = settings.particles.length / settings.particles.duration,
+        time = null,
+        dpr = Math.min(window.devicePixelRatio || 1, 2), // 限制 DPR 防止高分屏卡顿
+        rotateAngle = 0,            // 心形慢速旋转角
+        burstUntil = 0;             // 粒子爆发持续到的时间戳
+
+    /* ---------- 生成“爱心形状”的粒子贴图（离屏 canvas） ---------- */
+    function makeHeartImage(size, color) {
+      var off = document.createElement('canvas');
+      off.width = size; off.height = size;
+      var c = off.getContext('2d');
+      function to(t) {
+        var p = pointOnHeart(t);
+        return {
+          x: p.x * size / 350 + size / 2,
+          y: -p.y * size / 350 + size / 2,
+        };
+      }
+      c.beginPath();
+      var t = -Math.PI, pt = to(t);
+      c.moveTo(pt.x, pt.y);
+      while (t < Math.PI) { t += 0.01; pt = to(t); c.lineTo(pt.x, pt.y); }
+      c.closePath();
+      c.fillStyle = color;
+      c.shadowColor = color;   // 发光效果
+      c.shadowBlur = size * 0.3;
+      c.fill();
+      var img = new Image();
+      img.src = off.toDataURL();
+      return img;
+    }
+    var image = makeHeartImage(settings.particles.size, settings.color.base);
+
+    /* ---------- 自适应尺寸（考虑 DPR 与移动端） ---------- */
+    function resize() {
+      var w = canvas.clientWidth,
+          h = canvas.clientHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // 按 DPR 缩放绘制上下文
+    }
+    window.addEventListener('resize', resize);
+
+    /* ---------- 心跳脉动系数（1 收缩 ~ 1+p 放大） ---------- */
+    function pulse(now) {
+      var p = settings.heart.pulseRange;
+      return 1 + p * Math.sin(now * settings.heart.pulseSpeed * Math.PI * 2);
+    }
+
+    /* ---------- 渲染主循环 ---------- */
+    function render() {
+      requestAnimationFrame(render);
+      var now = Date.now() / 1000,
+          dt = time ? Math.min(now - time, 0.05) : 0; // 限制单帧最大步长，防止切后台跳变
+      time = now;
+
+      // 带轻微拖尾的清屏，让粒子有光晕余晖
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
+      // 切到 lighter 模式：粒子叠加发光
+      ctx.globalCompositeOperation = 'lighter';
+
+      // 心跳缩放 + 慢速旋转，营造立体律动感
+      var s = pulse(now) * settings.heart.scale;
+      rotateAngle += dt * 0.3;
+
+      // 每帧生成的粒子数（burst 时额外爆发）
+      var amount = particleRate * dt * (now < burstUntil ? 3 : 1);
+      for (var i = 0; i < amount; i++) {
+        var pos = pointOnHeart(Math.PI - 2 * Math.PI * Math.random());
+        var dir = pos.rotateY(rotateAngle).project(canvas.clientWidth, canvas.clientHeight, s);
+        // 色相在粉色范围内微变，形成渐变
+        var hue = 325 + Math.random() * 25;
+        pool.add(dir.x, dir.y, 0, hue);
+      }
+      pool.update(dt);
+      ctx.globalAlpha = 1;
+      pool.draw(ctx, image);
+    }
+
+    /* ---------- 交互：点击/触摸触发爱心粒子爆发 ---------- */
+    function burst(x, y) {
+      burstUntil = Date.now() / 1000 + 0.6; // 0.6 秒爆发
+      for (var i = 0; i < 60; i++) {
+        var theta = Math.random() * Math.PI * 2;
+        var r = 20 + Math.random() * 80;
+        pool.add(x + Math.cos(theta) * r * 0.3, y + Math.sin(theta) * r * 0.3, 0);
+      }
+    }
+    canvas.addEventListener('click', function (e) {
+      var rect = canvas.getBoundingClientRect();
+      burst(e.clientX - rect.left, e.clientY - rect.top);
+    });
+    canvas.addEventListener('touchstart', function (e) {
+      if (e.touches.length) {
+        var rect = canvas.getBoundingClientRect();
+        var t = e.touches[0];
+        burst(t.clientX - rect.left, t.clientY - rect.top);
+      }
+    }, { passive: true });
+
+    /* ---------- 启动 ---------- */
+    image.onload = function () { // 确保贴图加载完成再渲染
+      resize();
+      render();
+    };
+    // 兜底：若图片已缓存，onload 不触发
+    if (image.complete) { resize(); render(); }
+  })(document.getElementById('pinkboard'));
+  </script>
+</body>
+</html>
